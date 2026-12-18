@@ -29,9 +29,11 @@ docker run --rm -e API_KEY=sk-... kb-sync main.py    # equivalent explicit entry
 
 ## Daily job
 
-- Scheduled daily at `0 2 * * *` UTC on `<cloud platform — pending API_KEY setup>`.
-- Public manual run log & `last_run.json` artifact: `<GitHub Actions run URL — pending API_KEY secret>`.
-- Latest run summary: `<to be updated after first live OpenAI sync>`.
+- Vector Store: `optibot-support-docs` (`vs_6b24e3482d9c8191bded2c6f53f54b46`) — **399** published articles indexed (`1204` est. chunks, `3,373,627` bytes).
+- Scheduled daily at `0 2 * * *` UTC on `<cloud platform — pending deploy>`.
+- Public manual run log & `last_run.json` artifact: `<GitHub Actions run URL — pending workflow_dispatch>`.
+- Initial full sync: `RESULT added=396 updated=0 skipped=3 deleted=0 failed=0 | est. chunks this run=1187, total=1204` (after 3-article smoke test).
+- Repeat Docker delta run (`docker run --rm -e API_KEY=... kb-sync`, exit `0`): `RESULT added=0 updated=0 skipped=399 deleted=0 failed=0 | est. chunks this run=0, total=1204`.
 
 ## Design notes
 
@@ -50,4 +52,4 @@ docker run --rm -e API_KEY=sk-... kb-sync main.py    # equivalent explicit entry
 
 - No A/B evaluation across multiple chunk sizes (e.g., `800/200` vs `400/100`) yet.
 - Partially failed uploads rely on the next scheduled run (or immediate rerun) rather than an internal dead-letter queue.
-- Next: connect `API_KEY` to populate the live Vector Store, capture `docs/answer.png`, trigger `run-sync-once`, and deploy the daily cloud cron job.
+- Next: capture Playground screenshot (`docs/answer.png`), trigger `run-sync-once` in GitHub Actions for the public log URL, and deploy the daily cloud cron job.
