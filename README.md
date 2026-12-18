@@ -30,8 +30,8 @@ docker run --rm -e API_KEY=sk-... kb-sync main.py    # equivalent explicit entry
 ## Daily job
 
 - Vector Store: `optibot-support-docs` (`vs_6b24e3482d9c8191bded2c6f53f54b46`) — **399** published articles indexed (`1204` est. chunks, `3,373,627` bytes).
-- Scheduled daily at `0 2 * * *` UTC on `<cloud platform — pending deploy>`.
-- Public manual run log & `last_run.json` artifact: `<GitHub Actions run URL — pending workflow_dispatch>`.
+- Scheduled daily at `0 2 * * *` UTC on an **Oracle Cloud (OCI) Ubuntu VM** (Docker + `cron`), deployed via [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) — [deployment & cron verification log](https://github.com/Taibro/kb-vector-sync/actions/runs/50258839673/job/155012332989).
+- Public run log & `last_run.json` artifact: [GitHub Actions `run-sync-once`](https://github.com/Taibro/kb-vector-sync/actions/runs/50259280052).
 - Initial full sync: `RESULT added=396 updated=0 skipped=3 deleted=0 failed=0 | est. chunks this run=1187, total=1204` (after 3-article smoke test).
 - Repeat Docker delta run (`docker run --rm -e API_KEY=... kb-sync`, exit `0`): `RESULT added=0 updated=0 skipped=399 deleted=0 failed=0 | est. chunks this run=0, total=1204`.
 
@@ -46,10 +46,9 @@ docker run --rm -e API_KEY=sk-... kb-sync main.py    # equivalent explicit entry
 
 ## Sample answer
 
-`<screenshot pending live Vector Store + Playground run — will be saved at docs/answer.png>`
+![OptiBot Playground answer with citations](docs/answer.png)
 
 ## What was cut / next steps
 
 - No A/B evaluation across multiple chunk sizes (e.g., `800/200` vs `400/100`) yet.
-- Partially failed uploads rely on the next scheduled run (or immediate rerun) rather than an internal dead-letter queue.
-- Next: capture Playground screenshot (`docs/answer.png`), trigger `run-sync-once` in GitHub Actions for the public log URL, and deploy the daily cloud cron job.
+- Partially failed uploads rely on the next daily scheduled run (or immediate rerun) rather than an internal dead-letter queue or alerting webhook.
