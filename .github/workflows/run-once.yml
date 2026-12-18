@@ -1,0 +1,32 @@
+name: run-sync-once
+# Manual trigger to produce a public Actions run log URL and last_run.json artifact.
+# Do NOT enable `schedule` here if the daily cron already runs on DigitalOcean/Render
+# so two jobs never write to the same Vector Store concurrently.
+on:
+  workflow_dispatch: {}
+  # schedule:
+  #   - cron: "0 2 * * *"   # 02:00 UTC = 09:00 UTC+7
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t kb-sync .
+      - name: Run sync job
+        shell: bash
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+          VECTOR_STORE_ID: ${{ secrets.VECTOR_STORE_ID }}
+        run: |
+          set -o pipefail
+          mkdir -p artifacts && chmod 777 artifacts
+          docker run --rm -e API_KEY -e VECTOR_STORE_ID \
+            -v "$PWD/artifacts:/app/artifacts" kb-sync | tee artifacts/run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: last-run
+          path: artifacts/
