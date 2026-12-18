@@ -1,0 +1,126 @@
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt pytest
+      - name: Run tests
+        run: pytest -v
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check deployment secrets
+        id: check
+        shell: bash
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+          API_KEY: ${{ secrets.API_KEY }}
+        run: |
+          missing=()
+          [ -z "${OCI_HOST:-}" ] && missing+=("OCI_HOST")
+          [ -z "${OCI_SSH_KEY:-}" ] && missing+=("OCI_SSH_KEY")
+          [ -z "${API_KEY:-}" ] && missing+=("API_KEY")
+
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "Missing secrets: ${missing[*]}"
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              echo "::error::Please configure required repository secrets before deploying: ${missing[*]}"
+              exit 1
+            fi
+            echo "Skipping deploy on push until OCI secrets are configured."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy & verify daily cron on Oracle Cloud Ubuntu VM
+        if: steps.check.outputs.ready == 'true'
+        shell: bash
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER || 'ubuntu' }}
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+          API_KEY: ${{ secrets.API_KEY }}
+          VECTOR_STORE_ID: ${{ secrets.VECTOR_STORE_ID }}
+        run: |
+          set -euo pipefail
+
+          TMP_ENV="$(mktemp)"
+          KEY_PATH="$HOME/.ssh/oci_deploy_key"
+          cleanup() {
+            rm -f "$TMP_ENV" "$KEY_PATH"
+          }
+          trap cleanup EXIT
+
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$OCI_SSH_KEY" > "$KEY_PATH"
+          chmod 600 "$KEY_PATH"
+
+          {
+            printf 'API_KEY=%s\n' "$API_KEY"
+            if [ -n "${VECTOR_STORE_ID:-}" ]; then
+              printf 'VECTOR_STORE_ID=%s\n' "$VECTOR_STORE_ID"
+            fi
+          } > "$TMP_ENV"
+          chmod 600 "$TMP_ENV"
+
+          SSH_OPTS=(-i "$KEY_PATH" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15)
+          REMOTE="${OCI_USER}@${OCI_HOST}"
+
+          ssh "${SSH_OPTS[@]}" "$REMOTE" 'mkdir -p ~/kb-vector-sync ~/kb-vector-sync/artifacts && chmod 777 ~/kb-vector-sync/artifacts'
+
+          tar --exclude='.git' --exclude='.env' --exclude='data' --exclude='artifacts' -czf - . \
+            | ssh "${SSH_OPTS[@]}" "$REMOTE" 'tar -xzf - -C ~/kb-vector-sync'
+
+          scp "${SSH_OPTS[@]}" "$TMP_ENV" "${REMOTE}:~/kb-vector-sync/.env"
+
+          ssh "${SSH_OPTS[@]}" "$REMOTE" 'bash -s' <<'REMOTE_SCRIPT'
+          set -euo pipefail
+          APP_DIR="$HOME/kb-vector-sync"
+          chmod 600 "$APP_DIR/.env"
+
+          if ! command -v docker >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq docker.io
+            sudo systemctl enable --now docker
+            sudo usermod -aG docker "$USER" || true
+          fi
+
+          if docker info >/dev/null 2>&1; then
+            DOCKER="docker"
+          else
+            DOCKER="sudo docker"
+          fi
+
+          cd "$APP_DIR"
+          $DOCKER build -t kb-sync .
+
+          CRON_CMD="0 2 * * * cd $APP_DIR && $DOCKER run --rm --env-file $APP_DIR/.env -v $APP_DIR/artifacts:/app/artifacts kb-sync >> $APP_DIR/artifacts/cron.log 2>&1 # kb-vector-sync-daily"
+          (crontab -l 2>/dev/null | grep -v '# kb-vector-sync-daily' || true; echo "$CRON_CMD") | crontab -
+
+          echo "=== Active cron job ==="
+          crontab -l | grep '# kb-vector-sync-daily'
+
+          echo "=== Running verification sync ==="
+          set -o pipefail
+          $DOCKER run --rm --env-file "$APP_DIR/.env" -v "$APP_DIR/artifacts:/app/artifacts" kb-sync | tee "$APP_DIR/artifacts/run.log"
+          REMOTE_SCRIPT
