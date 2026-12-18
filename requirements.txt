@@ -1,0 +1,6 @@
+openai>=1.80
+requests>=2.32
+beautifulsoup4>=4.12
+markdownify>=0.14
+tiktoken>=0.8
+python-dotenv>=1.0
